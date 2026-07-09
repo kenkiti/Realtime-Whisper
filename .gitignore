@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+logs/
+config.json
+tools/
+whisper.cpp/
+.state/
+scripts/.cache/
+.pytest_cache/
+.mypy_cache/
