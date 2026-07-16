@@ -1,130 +1,147 @@
 # Realtime Whisper
 
-Windows 向けの、**ローカル完結型**リアルタイム音声認識＆翻訳アプリです。PC の再生音（配信・動画など）を WASAPI loopback で拾い、英語をリアルタイムに文字起こしし、必要なら日本語へ翻訳して字幕表示します。
+**PC で再生中の英語音声を、リアルタイムに文字起こし＆日本語訳して字幕表示する Windows アプリです。**
+海外の配信・動画・会議の音を WASAPI loopback で拾い、その場で字幕にします。
 
-方針は **外部サービスに頼らず、AMD GPU を含むローカル環境で動くこと**。文字起こしは `whisper.cpp`、翻訳は `Argos Translate`、いずれもあなたの PC 内で実行され、音声やテキストを外部に送信しません（翻訳モデルの初回ダウンロードのみオンライン）。
+すべて**あなたの PC の中だけで動きます**。文字起こしは `whisper.cpp`、翻訳は `Argos Translate`。音声もテキストも外部に送信しません（翻訳モデルの初回ダウンロードだけオンライン）。**AMD GPU でも動くこと**を前提に、CUDA ではなく Vulkan ビルドを使っています。
 
 ![Realtime Whisper](Screenshot.png)
 
-## 特徴
+---
 
-- **リアルタイム英語文字起こし** — PC 再生音を WASAPI loopback で取得
-- **日本語翻訳（Argos Translate, en→ja）** — ローカル実行・オフライン
-- **字幕の履歴表示** — 最新行を下に積み上げ、最大 50 行を保持、あふれた行は日付付きログ（`logs/transcript-YYYY-MM-DD.log`）へ保存
-- **常時最前面のオーバーレイ字幕** — フルスクリーン配信などの上に重ねて表示
-- **2 つのフロントエンド** — モダンな UI（Rust + Tauri）と、従来の軽量 UI（Python + Tkinter）
-- **バックエンド切替** — `whisper.cpp` / `faster-whisper`。AMD GPU 向けに Vulkan ビルドの `whisper-cli.exe` を利用（黒コンソールは非表示で実行）
-- 設定保存（`config.json`）とログ（`logs/`）
+## できること
 
-## 2 つのフロントエンド
+- **英語のリアルタイム文字起こし** — マイクではなく、PC の再生音（loopback）が入力
+- **日本語への自動翻訳** — Argos Translate（en→ja）をローカル実行、オフライン
+- **常時最前面のオーバーレイ字幕** — フルスクリーンの配信・動画の上に重ねられます
+- **履歴が残る** — 画面には最新 50 行、あふれた分は `logs/transcript-YYYY-MM-DD.log` へ
+- **UI が 2 種類** — モダンな Tauri 版と、軽量な Tkinter 版
 
-音声取得・whisper・翻訳のバックエンドは共通で、UI が 2 種類あります。
+## 必要なもの
 
-| UI | 技術 | 起動 | 備考 |
-| --- | --- | --- | --- |
-| **Modern（推奨）** | Rust + Tauri (WebView2) | `.\run-tauri.ps1` | 上のスクリーンショットの画面。オーバーレイ字幕・履歴表示 |
-| Classic | Python + Tkinter | `.\run.ps1` | 依存が軽い従来版 |
+| | 用途 |
+| --- | --- |
+| Windows 10 / 11 | WASAPI loopback を使うため |
+| Python 3 | バックエンド（音声・whisper・翻訳） |
+| `whisper.cpp` の Vulkan ビルド + `ggml-*.bin` モデル | 文字起こし本体。AMD GPU で動かすために Vulkan を使います |
+| Rust (MSVC) / Node.js / WebView2 | **Tauri 版 UI を使う場合のみ**。Tkinter 版だけなら不要 |
 
-Modern 版は Python バックエンドを**サイドカー**として起動し、JSON Lines で通信します（設計メモ: [`design_handoff_realtime_whisper/MIGRATION_PLAN.md`](design_handoff_realtime_whisper/MIGRATION_PLAN.md)）。
-
-## 動作環境 / 前提
-
-- Windows 10 / 11
-- Python 仮想環境 `.venv`（`.\setup.ps1` で作成）
-- `whisper.cpp` の Vulkan ビルド exe とモデル（AMD GPU 想定）
-  - `.\whisper.cpp\vulkan\bin\whisper-cli.exe`
-  - `.\whisper.cpp\models\ggml-*.bin`
-- Modern（Tauri）版はさらに **Rust（MSVC toolchain）・Node.js・WebView2 ランタイム**
-
-> **CUDA 前提のアプリではありません。** AMD GPU では `whisper.cpp` の Vulkan ビルドを使います。
+> GPU は必須ではありません（CPU でも動きます）が、実用的な速度には GPU 推奨です。
 
 ## セットアップ
 
-### 1. Python 環境
+### 1. Python 環境をつくる
 
 ```powershell
 .\setup.ps1
 ```
 
-`.venv` の作成・`pip` 更新・`requirements.txt` のインストールを行います。
+`.venv` を作成し、`requirements.txt`（pyaudiowpatch / faster-whisper / numpy / argostranslate）を入れます。
 
-### 2. whisper.cpp（Vulkan / portable）
+### 2. whisper.cpp を用意する
 
-portable な Vulkan ビルドを次の場所に配置します。
+次の 2 つを配置してください。**これがないと文字起こしは動きません。**
 
-- `.\whisper.cpp\vulkan\bin\whisper-cli.exe`（近くに必要 DLL: `libc++.dll` / `libunwind.dll` / `libomp.dll`）
-- `.\whisper.cpp\models\ggml-*.bin`
-
-ビルドスクリプト（system-wide の MinGW を汚さない運用）:
-
-```powershell
-.\scripts\build_whisper_cpp_portable.ps1
+```
+.\whisper.cpp\vulkan\bin\whisper-cli.exe   ← 実行ファイル（同じ場所に libc++.dll / libunwind.dll / libomp.dll）
+.\whisper.cpp\models\ggml-medium.en.bin    ← モデル（tiny.en 〜 medium.en など好きなもの）
 ```
 
-### 3. （Modern 版のみ）Rust / Node
+- **実行ファイル**: [whisper.cpp](https://github.com/ggml-org/whisper.cpp) の Vulkan ビルドを使います。自前でビルドする場合は `.\scripts\build_whisper_cpp_portable.ps1` があります（システムを汚さないよう、`tools\` 配下に置いた portable な CMake / Ninja / LLVM-MinGW / Vulkan SDK を使う前提のスクリプトです）。
+- **モデル**: [Hugging Face の ggml モデル](https://huggingface.co/ggerganov/whisper.cpp) から `ggml-*.bin` を取得します。まずは `small.en`、精度が欲しければ `medium.en` あたりが目安です。
 
-`rustup`（MSVC toolchain）と Node.js を導入します。依存の取得はスクリプトが自動で行います。
+### 3. Rust / Node（Tauri 版 UI を使う場合のみ）
 
-## 起動
+`rustup`（MSVC toolchain）と Node.js を入れておきます。npm や cargo の依存取得は起動スクリプトが自動で行います。
 
-### Modern（Tauri）
+## 起動する
+
+### Modern UI（Rust + Tauri）— 推奨
 
 ```powershell
 .\run-tauri.ps1
 ```
 
-初回のみリリースビルド、以降は即起動します。メインウィンドウ（と有効時はオーバーレイ）が立ち上がり、Python バックエンドは自動起動します。
+初回だけリリースビルドが走ります（数分）。以降は即起動。メインウィンドウとオーバーレイが開き、Python バックエンドは自動で立ち上がります。
 
 - ホットキー: `Ctrl+Enter` で開始 / `Esc` で停止
-- **メインウィンドウを閉じると、オーバーレイ・バックエンドも含めて完全終了**します
+- メインウィンドウを閉じると、オーバーレイもバックエンドもまとめて終了します
 
-### Classic（Tkinter）
+### Classic UI（Python + Tkinter）
 
 ```powershell
 .\run.ps1
 ```
 
-## 使い方（画面）
+依存が Python だけで済む軽量版です（`launch_gui.bat` でも起動できます）。
 
-| 項目 | 説明 |
+## 使い方
+
+1. アプリを起動し、**詳細設定**で入力デバイス（聞きたい音が出ているスピーカーの loopback）と、whisper.cpp の exe・モデルのパスを指定します
+2. **Start** を押すと文字起こしが始まります
+3. 必要に応じて**翻訳 ON**（日本語訳を併記）と**オーバーレイ字幕 ON**（最前面の字幕窓）を切り替えます
+
+| 画面の項目 | 説明 |
 | --- | --- |
-| **Start / Stop** | 文字起こしの開始 / 停止 |
-| **翻訳 ON/OFF** | 日本語訳（Argos en→ja）の切替 |
-| **オーバーレイ字幕 ON/OFF** | 最前面の字幕ウィンドウの表示 / 非表示 |
-| **詳細設定** | 入力デバイス / モデル / whisper.cpp の exe・モデルパス / chunk・overlap 秒 など |
+| Start / Stop | 文字起こしの開始 / 停止 |
+| 翻訳 ON/OFF | 日本語訳（Argos en→ja）の切替 |
+| オーバーレイ字幕 ON/OFF | 最前面の字幕ウィンドウの表示 / 非表示 |
+| 詳細設定 | 入力デバイス / モデル / whisper.cpp の exe・モデルパス / chunk・overlap 秒 |
 
-## 処理の流れ
+設定は `config.json` に保存されます（初期値は `config.example.json` 参照）。
 
-1. WASAPI loopback で音声を取得
-2. 16kHz mono に整形
-3. `whisper.cpp`（または `faster-whisper`）で英語文字起こし
-4. クリーニング・重複抑制・overlap マージ（chunk の切れ目で発話が途切れないよう連結）
-5. 翻訳 ON なら Argos で日本語化
+## しくみ
 
-すべてローカル実行です。翻訳モデルの初回ダウンロードのみオンライン通信が発生します。
+```
+PC の再生音 ──WASAPI loopback──▶ 16kHz mono に整形
+   ──▶ whisper.cpp（または faster-whisper）で英語文字起こし
+   ──▶ クリーニング・重複抑制・overlap マージ
+   ──▶ 翻訳 ON なら Argos で日本語化 ──▶ 画面／オーバーレイ／ログ
+```
 
-## ローカル完結について
+音声は `chunk_seconds`（既定 4 秒）ごとに切って処理し、`overlap_seconds`（既定 1.5 秒）だけ重ねて繋ぐことで、切れ目で発話が途切れにくくしています。
 
-- **文字起こし**: `whisper.cpp`（ローカル、AMD GPU / Vulkan 対応）
-- **翻訳**: `Argos Translate`（ローカル、初回のみモデル DL。以降は `.state/argos/` に保存されオフライン）
-- 音声データ・翻訳テキストを外部へ送信しません
+Tauri 版は、この Python パイプラインを**サイドカー**として起動し、JSON Lines（stdin/stdout）でやり取りします。UI が変わってもバックエンドは共通です。
+
+```
+Tauri app (Rust + WebView2)  ──JSON Lines──▶  realtime_whisper.bridge (Python)
+   メインウィンドウ / オーバーレイ                音声・whisper.cpp・Argos・整形
+```
+
+詳細は [`app-tauri/README.md`](app-tauri/README.md) と [`design_handoff_realtime_whisper/MIGRATION_PLAN.md`](design_handoff_realtime_whisper/MIGRATION_PLAN.md) にあります。
 
 ## ファイル構成
 
-- `realtime_whisper/` — 共通バックエンド（役割ごとに分割）
-  - `config.py` / `audio.py` / `backends.py` / `translate.py` / `textproc.py`
-  - `bridge.py` — Tauri 版のためのヘッドレス JSON-Lines ブリッジ
-  - `ui.py` / `overlay.py` — Tkinter 版 UI
-- `app-tauri/` — Modern 版（Rust + Tauri）フロントエンド（詳細は [`app-tauri/README.md`](app-tauri/README.md)）
-- `app.py` / `run.ps1` / `launch_gui.bat` — Tkinter 版の起動
-- `run-tauri.ps1` — Tauri 版の起動
-- `setup.ps1` — Python 依存のセットアップ
-- `scripts/build_whisper_cpp_portable.ps1` — whisper.cpp Vulkan ビルド
-- `design_handoff_realtime_whisper/` — UI デザイン仕様と移行メモ
-- `config.json` — 設定保存先 / `logs/` — 実行ログ / `whisper.cpp/` — whisper.cpp 配置先 / `.state/` — Argos ローカル状態
+```
+realtime_whisper/       共通バックエンド
+  config.py             設定・パス
+  audio.py              WASAPI loopback キャプチャ
+  backends.py           whisper.cpp / faster-whisper
+  translate.py          Argos Translate (en→ja)
+  textproc.py           クリーニング・overlap マージ
+  bridge.py             Tauri 版向けヘッドレス JSON-Lines ブリッジ
+  ui.py / overlay.py    Tkinter 版 UI
+app-tauri/              Modern UI（Rust + Tauri）
+scripts/                whisper.cpp の portable Vulkan ビルド
+design_handoff_realtime_whisper/   UI デザイン仕様・移行メモ
+app.py, run.ps1, launch_gui.bat    Tkinter 版の起動
+run-tauri.ps1                      Tauri 版の起動
+setup.ps1                          Python 依存のセットアップ
+```
 
-## 既知の注意点
+実行時に作られるもの: `config.json`（設定）/ `logs/`（アプリログ・字幕ログ）/ `whisper.cpp/`（exe・モデル置き場）/ `.state/argos/`（翻訳モデル）
 
-- `whisper.cpp` の exe とモデルの組み合わせが合わないと起動に失敗します（`whisper.cpp exe` / `whisper.cpp model` を明示指定で回避）
-- 翻訳準備に失敗すると翻訳は自動 OFF になります
-- 長い発話は chunk の区切りで途切れることがあります（overlap マージで軽減）
+## うまく動かないとき
+
+| 症状 | 対処 |
+| --- | --- |
+| 起動直後に文字起こしが失敗する | whisper.cpp の exe とモデルの組み合わせが合っていない可能性。詳細設定で `whisper.cpp exe` / `whisper.cpp model` を明示指定してください |
+| 何も聞き取ってくれない | 入力デバイスが、音が出ているスピーカーの **loopback** になっているか確認 |
+| 翻訳が勝手に OFF になる | 翻訳モデルの準備に失敗しています。初回はモデル DL のためオンラインが必要です |
+| 長い発話が途中で切れる | `overlap_seconds` を長めにすると軽減します |
+
+## ライセンス
+
+このリポジトリのコードは [MIT License](LICENSE) です。
+
+本体とは別に、[whisper.cpp](https://github.com/ggml-org/whisper.cpp)、[Argos Translate](https://github.com/argosopentech/argos-translate)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、[Tauri](https://tauri.app/) をそれぞれのライセンスのもとで利用しています。
